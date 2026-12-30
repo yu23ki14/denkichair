@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
+    "deploy:cloud": "node scripts/deploy-cloud.mjs",
     "test": "node --test"
   },
   "devDependencies": {

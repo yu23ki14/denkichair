@@ -1,6 +1,6 @@
 # 電気イスゲーム
 
-2人用の心理戦ブラウザゲーム。対戦は WebRTC DataChannel で直接つなぎ、シグナリングは Cloudflare Workers と Durable Objects で行う。
+2人用の心理戦ブラウザゲーム。対戦は WebSocket の中継で始まり、つながりしだい WebRTC DataChannel に移る。シグナリングと中継は Cloudflare Workers と Durable Objects で行う。
 
 ## 開発
 
@@ -18,13 +18,12 @@ npm run deploy   # https://denkichair.en-que.com
 ```
 
 `en-que.com` のゾーンがあるアカウントで実行する。DNS と証明書は自動で作られる。
+Claude Code のクラウド環境からは `npm run deploy:cloud`（理由は `scripts/deploy-cloud.mjs`）。
 
-### TURN（公開前に必ず設定する）
+### TURN（公開前に設定を勧める）
 
-設定しないと STUN だけになり、次の2つが起きる。
-
-- 知らない対戦相手に、互いの IP アドレスが見える。
-- モバイル回線や社内ネットワークで、つながらない組み合わせが出る。
+設定しないと STUN だけになり、直接つながった対戦相手に互いの IP アドレスが見える。
+なお TURN がなくても対戦はできる。直接つながるまで、またはつながらないときは、WebSocket で中継する。
 
 Cloudflare ダッシュボードの Realtime で TURN キーを作って登録すると、通信は必ず中継を通るようになる。
 
@@ -36,7 +35,7 @@ npx wrangler secret put TURN_KEY_API_TOKEN
 ## 仕組み
 
 - `src/lobby.js`: 待合室。先に待っている人と組ませる。
-- `src/worker.js`: 部屋ごとの SDP/ICE の中継と、終わった試合の検算。対戦中の手は通らない。
+- `src/worker.js`: 部屋ごとの SDP/ICE と対戦データの中継、終わった試合の検算。
 - `src/ranking.js`: 直近7日の勝利数。
 - `public/game.js`: ルール。両者が同じイベント列から同じ状態を計算する。
 - `public/net.js`: 接続と再接続。

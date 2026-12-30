@@ -5,6 +5,7 @@ export { Ranking } from "./ranking.js";
 
 const ROOM_TTL = 24 * 60 * 60 * 1000;
 const MAX_MESSAGE = 32 * 1024;
+const SILENT = 25 * 1000; // クライアントは4秒ごとに ping を送る
 const FORFEIT_AFTER = 28 * 1000; // クライアントは30秒待ってから申告する
 
 const PLAYER_ID = /^[0-9a-f]{32}$/;
@@ -109,7 +110,7 @@ export class Room extends DurableObject {
 
     for (const old of this.ctx.getWebSockets(`s${slot}`)) old.close(4001, "replaced");
     this.ctx.acceptWebSocket(server, [`s${slot}`]);
-    server.serializeAttachment({ slot });
+    server.serializeAttachment({ slot, at: Date.now() });
     await this.ctx.storage.delete(`left:${slot}`);
     server.send(JSON.stringify({ t: "welcome", slot, first: room.first }));
     await this.pair();
@@ -172,6 +173,9 @@ export class Room extends DurableObject {
 
     if (msg?.t === "signal") {
       this.sockets()[1 - slot]?.send(JSON.stringify({ t: "signal", epoch: msg.epoch, data: msg.data }));
+    } else if (msg?.t === "relay") {
+      // 直接つながるまで、またはつながらないときの対戦データ。中身は見ない
+      this.sockets()[1 - slot]?.send(JSON.stringify({ t: "relay", epoch: msg.epoch, data: msg.data }));
     } else if (msg?.t === "restart") {
       // 両者から同時に来ても、張り直しは1回だけ
       const room = await this.ctx.storage.get("room");
@@ -194,7 +198,13 @@ export class Room extends DurableObject {
   async forfeit(slot, game) {
     const get = (k) => this.ctx.storage.get(k);
     const [room, me, rival, left] = await Promise.all([get("room"), get(`start:${slot}`), get(`start:${1 - slot}`), get(`left:${1 - slot}`)]);
-    if (!room || this.sockets()[1 - slot] || left === undefined || Date.now() - left < FORFEIT_AFTER) return;
+    const ws = this.sockets()[1 - slot];
+    if (ws) {
+      // つながったままに見えても、応答が途絶えていれば不在とみなす
+      const seen = Math.max(ws.deserializeAttachment().at, +(this.ctx.getWebSocketAutoResponseTimestamp(ws) ?? 0));
+      if (!room || Date.now() - seen < SILENT) return;
+      ws.close(4005, "ended");
+    } else if (!room || left === undefined || Date.now() - left < FORFEIT_AFTER) return;
     await this.ctx.storage.put("room", { ...room, ended: true });
     if (room.ranked && me?.game === game && rival?.game === game)
       await this.env.RANKING.getByName("global").record(`${room.id}:${game}`, me.player, rival.player);

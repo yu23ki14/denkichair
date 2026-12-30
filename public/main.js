@@ -472,7 +472,7 @@ function prompt_() {
   if (forfeited) return { big: "不戦勝", sub: "相手が退出した", act: withFriend() ? "トップに戻る" : "次の相手を探す" };
 
   if (status === "blocked")
-    return { big: "直接つながらない", sub: "回線の制限が原因かもしれない。Wi-Fiとモバイル回線を切り替えて試してください。", act: "つなぎ直す" };
+    return { big: "相手とつながらない", sub: "通信状況を確かめて、もう一度押してください。", act: "つなぎ直す" };
 
   if (held) return { role: sitter(held) === me ? "あなた" : "相手", big: `${held.seat}番`, sub: "光が止まったイスに電流" };
 
