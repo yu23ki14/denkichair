@@ -7,10 +7,33 @@ export function toggleMute() {
   localStorage.setItem("mute", muted ? "1" : "0");
 }
 
-// 自動再生制限のため、最初の操作で有効にする
-addEventListener("pointerdown", () => {
-  ctx ??= new AudioContext();
-  if (ctx.state === "suspended") ctx.resume();
+// 自動再生の制限のため、操作のたびに音を使える状態にする。
+// iOS は指を離したときのイベントしかユーザー操作と認めない（pointerdown では有効にならない）。
+let clock = { time: -1, at: 0 };
+function unlock() {
+  // アプリの切り替えや着信のあと、復帰できない・動いているふりで止まることがある。
+  // 1秒以上時計が進んでいなければ作り直す
+  if (ctx && ctx.currentTime !== clock.time) clock = { time: ctx.currentTime, at: performance.now() };
+  else if (ctx && performance.now() - clock.at > 1000) {
+    ctx.close().catch(() => {});
+    ctx = null;
+  }
+  if (!ctx) {
+    ctx = new AudioContext();
+    clock = { time: ctx.currentTime, at: performance.now() };
+  }
+  if (ctx.state === "running") return;
+  ctx.resume().catch(() => {});
+  // 無音を1つ鳴らすと、古い iOS でも確実に有効になる
+  const src = ctx.createBufferSource();
+  src.buffer = ctx.createBuffer(1, 1, 22050);
+  src.connect(ctx.destination);
+  src.start();
+}
+for (const type of ["touchend", "pointerup", "click", "keydown"]) addEventListener(type, unlock, { capture: true, passive: true });
+document.addEventListener("visibilitychange", () => {
+  // iOS では "interrupted" という独自の状態になる
+  if (document.visibilityState === "visible" && ctx && ctx.state !== "running") ctx.resume().catch(() => {});
 });
 
 function tone(type, freq, start, length, volume) {
