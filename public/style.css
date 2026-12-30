@@ -184,6 +184,7 @@ body.over #big { font-size: clamp(44px, 14vw, 64px); }
 #clock:empty { display: none; }
 #say { display: grid; gap: 6px; }
 #say > div { display: flex; gap: 6px; overflow-x: auto; margin: 0 -8px; padding: 0 8px 4px; scrollbar-width: thin; }
+#say > :first-child { flex-wrap: wrap; }
 #say button { flex: none; min-height: 44px; padding: 6px 10px; font-size: 14px; border: 2px solid var(--ink); border-radius: 4px; background: var(--plate); color: #15171a; }
 
 body:has(#crowd > *) #say { opacity: .15; }
