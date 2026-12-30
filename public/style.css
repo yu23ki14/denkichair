@@ -172,7 +172,7 @@ body.over #big { font-size: clamp(44px, 14vw, 64px); }
 #cutin strong { font: 400 clamp(34px, 11vw, 60px)/1.2 var(--display); color: #ffcf00; }
 #cutin span { font-weight: 700; }
 
-#after { justify-content: center; margin-bottom: 10px; }
+#after { flex-wrap: wrap; justify-content: center; margin-bottom: 10px; }
 #ranks { padding: 0; list-style: none; margin: 14px 0; max-height: 40dvh; overflow-y: auto; }
 #ranks li { display: flex; gap: 12px; padding: 6px 8px; border-bottom: 1px solid #a9aea5; margin: 0; }
 #ranks li.me { background: #ffcf00; }

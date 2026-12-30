@@ -5,8 +5,8 @@ export { Ranking } from "./ranking.js";
 
 const ROOM_TTL = 24 * 60 * 60 * 1000;
 const MAX_MESSAGE = 32 * 1024;
-const SILENT = 25 * 1000; // クライアントは4秒ごとに ping を送る
-const FORFEIT_AFTER = 28 * 1000; // クライアントは30秒待ってから申告する
+const SILENT = 20 * 1000; // クライアントは4秒ごとに ping を送る
+const FORFEIT_AFTER = 8 * 1000; // クライアントは10秒待ってから申告する
 
 const PLAYER_ID = /^[0-9a-f]{32}$/;
 

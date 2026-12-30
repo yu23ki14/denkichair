@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 const RESULT_MS = 3400;
 const TURN_MS = 15000;
 const NO_SHOW_MS = 12000; // 始まる前に相手が来なければ、別の相手を探す
-const FORFEIT_MS = 30000; // 途中で消えた相手を待つ時間
+const FORFEIT_MS = 10000; // 途中で消えた相手を待つ時間
 const SWITCH_MS = 3000; // 着席から通電まで
 
 const FATAL_TEXT = {
@@ -208,11 +208,7 @@ function welcome({ slot, first }) {
 }
 
 for (const b of document.querySelectorAll("[data-rules]")) b.onclick = () => $("rules").showModal();
-for (const b of document.querySelectorAll("[data-leave]"))
-  b.onclick = () => {
-    if (link && !forfeited && log.length && state.phase !== "over" && !confirm("途中で退出すると負けになります。退出しますか？")) return;
-    home();
-  };
+for (const b of document.querySelectorAll("[data-leave]")) b.onclick = () => home();
 
 /* ---------- 同期 ---------- */
 
@@ -523,7 +519,7 @@ const STATUS_TEXT = {
   waiting: "相手を待っている",
   connecting: "相手とつないでいる",
   connected: "接続中",
-  "peer-left": "相手が切断。30秒待っている",
+  "peer-left": "相手が切断。10秒待っている",
   "peer-gone": "相手は退出した",
   offline: "通信が切れた。つなぎ直している",
   blocked: "つながらない",
@@ -552,7 +548,8 @@ function render() {
   document.body.classList.toggle("hotter", level === 2);
   document.body.classList.toggle("seated", s.phase === "reveal");
   $("next").hidden = withFriend();
-  $("after").hidden = state.phase !== "over" || !!held || !!result;
+  $("after").hidden = status !== "blocked" && (state.phase !== "over" || !!held || !!result);
+  $("post").hidden = state.phase !== "over";
 
   renderBoard();
 
