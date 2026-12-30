@@ -49,6 +49,8 @@ input {
 .screen .link { align-self: flex-start; padding-left: 0; }
 h1 { position: relative; font: 400 clamp(52px, 17vw, 68px)/1.12 var(--display); }
 h1 svg { position: absolute; right: 0; bottom: 0; width: 1.5em; height: 1.5em; fill: var(--yellow); stroke: var(--ink); stroke-width: 1; }
+#home { position: relative; padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
+#home .unofficial { position: absolute; inset: auto 0 0; margin: 0; padding: 0 16px calc(12px + env(safe-area-inset-bottom)); font-size: 11px; line-height: 1.5; text-align: center; text-wrap: balance; }
 label { display: block; margin-bottom: 6px; font-size: 14px; }
 #lobby { gap: 14px; }
 .screen h2 { font: 400 34px/1.2 var(--display); }
