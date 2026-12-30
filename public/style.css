@@ -123,6 +123,15 @@ body.hotter.seated .chair.pick { animation-duration: .5s; }
 #fx { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
 #fx svg { position: absolute; width: 20px; height: 20px; margin: -10px; fill: var(--yellow); stroke: #15171a; stroke-width: 1.5; }
 #fx b { position: absolute; font: 400 44px/1 var(--display); color: var(--red); -webkit-text-stroke: 6px #fff; paint-order: stroke fill; }
+#crowd { position: fixed; inset: auto 0 0; height: 104px; z-index: 4; pointer-events: none; visibility: hidden; fill: #15171a; }
+#crowd > div { position: absolute; left: 50%; bottom: -10px; display: flex; translate: -50%; }
+#crowd > .back { bottom: 26px; fill: #565b57; }
+#crowd span { margin: 0 -9px; }
+#crowd svg { display: block; }
+#crowd.shock { fill: #3b4042; }
+#crowd.shock > .back { fill: #6d7274; }
+#crowd b { position: absolute; white-space: nowrap; font: 400 20px/1 var(--display); color: #15171a; -webkit-text-stroke: 5px #fff; paint-order: stroke fill; }
+#crowd.shock b { color: var(--yellow); -webkit-text-stroke-color: #15171a; }
 #cutin {
   position: fixed; left: -5vw; right: -5vw; top: 40%; z-index: 6; padding: 18px 8vw 20px; pointer-events: none;
   display: flex; flex-direction: column; align-items: center; background: #15171a; color: #fff; visibility: hidden; rotate: -4deg;
@@ -141,9 +150,11 @@ body.hotter.seated .chair.pick { animation-duration: .5s; }
 #clock { font: 400 20px/1 var(--display); font-variant-numeric: tabular-nums; }
 #clock.short { color: var(--red); }
 #clock:empty { display: none; }
-#say { display: flex; flex-wrap: wrap; gap: 6px; }
-#say > * { min-height: 44px; padding: 6px 10px; font-size: 14px; border: 2px solid var(--ink); border-radius: 4px; background: var(--plate); color: #15171a; }
+#say { display: grid; gap: 6px; }
+#say > div { display: flex; gap: 6px; overflow-x: auto; margin: 0 -8px; padding: 0 8px 4px; scrollbar-width: thin; }
+#say button { flex: none; min-height: 44px; padding: 6px 10px; font-size: 14px; border: 2px solid var(--ink); border-radius: 4px; background: var(--plate); color: #15171a; }
 
+body:has(#crowd > *) :is(#say, #log) { opacity: .15; }
 #log { list-style: none; padding: 0; height: 64px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
 #log li { max-width: 82%; padding: 4px 10px; background: var(--plate); border-radius: 4px; font-size: 14px; overflow-wrap: anywhere; color: #15171a; }
 #log li:first-child { margin-top: auto; }

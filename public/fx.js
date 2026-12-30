@@ -12,7 +12,8 @@ export function stop() {
   timers = [];
   document.querySelectorAll("[data-lit]").forEach((e) => e.removeAttribute("data-lit"));
   $("fx").replaceChildren();
-  $("cutin").getAnimations().forEach((a) => a.cancel());
+  for (const id of ["cutin", "crowd"]) $(id).getAnimations().forEach((a) => a.cancel());
+  $("crowd").replaceChildren();
 }
 
 /** 残ったイスの上を光が回り、だんだん遅くなって、電流のイスで止まる */
@@ -112,4 +113,62 @@ export function cutin(title, sub) {
     { transform: "translateX(-1%)", visibility: "visible", offset: 0.85 },
     { transform: `translateX(${-x}%)`, visibility: "visible" },
   ], { duration: 1700 });
+}
+
+const VOICES = {
+  safe: ["おおー！", "すげえ！", "パチパチ", "座った！", "ひゅー！"],
+  shock: ["うわああ！", "ぎゃー！", "あちゃー", "言わんこっちゃない", "www"],
+};
+
+/** 客席が下からせり上がって反応する。kind は safe | shock、level は 0〜2 */
+export function audience(kind, level) {
+  const stand = $("crowd"), slow = calm();
+  const life = 2700;
+  stand.replaceChildren();
+  stand.className = kind;
+  const width = stand.clientWidth;
+  for (const [row, size] of [["back", 62], ["front", 78]]) {
+    const line = document.createElement("div");
+    line.className = row;
+    const count = Math.ceil(width / (size * 0.72)) + 1;
+    for (let i = 0; i < count; i++) {
+      const fan = document.createElement("span");
+      // 盛り上がるほど、立ち上がって手を挙げる人が増える
+      const raised = kind === "safe" ? Math.random() < 0.35 + level * 0.25 : Math.random() < 0.2;
+      fan.innerHTML = `<svg style="width:${size}px;height:${size}px"><use href="#${raised ? "fan-up" : "fan"}"/></svg>`;
+      line.append(fan);
+      if (slow) continue;
+      const timing = { duration: 260 + Math.random() * 160, delay: Math.random() * 250, iterations: Math.round(life / 340), direction: "alternate", easing: "ease-in-out" };
+      if (kind === "safe") fan.animate([{ transform: "none" }, { transform: `translateY(${-8 - level * 5}px)` }], timing);
+      else fan.animate([
+        { transform: "none" },
+        { transform: `translateY(12px) rotate(${Math.random() * 24 - 12}deg)`, offset: 0.12 },
+        { transform: `translateY(8px) rotate(${Math.random() * 16 - 8}deg)`, offset: 0.6 },
+        { transform: "none" },
+      ], { duration: life, easing: "ease-out" });
+    }
+    stand.append(line);
+  }
+  const lines = [...VOICES[kind]].sort(() => Math.random() - 0.5).slice(0, 2 + level);
+  lines.forEach((text, i) => {
+    const b = document.createElement("b");
+    b.textContent = text;
+    b.style.left = `${((i + 0.5) / lines.length) * 100}%`;
+    b.style.bottom = `${100 + (i % 2) * 26}px`;
+    stand.append(b);
+    b.animate([
+      { transform: "translateX(-50%) scale(.2)", opacity: 0 },
+      { transform: "translateX(-50%) scale(1.15)", opacity: 1, offset: 0.12 },
+      { transform: "translateX(-50%) scale(1)", opacity: 1, offset: 0.8 },
+      { transform: "translateX(-50%) translateY(-14px)", opacity: 0 },
+    ], { duration: 1700, delay: 150 + i * 180, fill: "both" });
+  });
+  const down = slow ? { opacity: 0 } : { transform: "translateY(105%)" };
+  const up = slow ? { opacity: 1 } : { transform: "none" };
+  stand.animate([
+    { ...down, visibility: "visible" },
+    { ...up, visibility: "visible", offset: 0.1 },
+    { ...up, visibility: "visible", offset: 0.88 },
+    { ...down, visibility: "visible" },
+  ], { duration: life, easing: "ease-out" }).finished.then(() => stand.replaceChildren(), () => {});
 }

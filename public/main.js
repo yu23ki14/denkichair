@@ -8,10 +8,10 @@ import { playerId } from "./ranking.js";
 
 const $ = (id) => document.getElementById(id);
 const RESULT_MS = 3400;
-const TURN_MS = 10000;
+const TURN_MS = 15000;
 const NO_SHOW_MS = 12000; // 始まる前に相手が来なければ、別の相手を探す
 const FORFEIT_MS = 30000; // 途中で消えた相手を待つ時間
-const SWITCH_MS = 8000; // 仕掛けた側が放置しても、この時間で通電する
+const SWITCH_MS = 3000; // 着席から通電まで
 
 const FATAL_TEXT = {
   notfound: "この対戦はもう終わっている。",
@@ -37,7 +37,7 @@ let game = 0, base = 0; // いまが何試合目か、その試合が始まっ�
 let wants = [false, false];
 let busy = false;
 let incoming = Promise.resolve();
-let resultTimer, switchTimer, heartTimer;
+let resultTimer, heartTimer;
 
 /* ---------- 入口 ---------- */
 
@@ -65,9 +65,9 @@ function home(error = "") {
 
 function resetTimers() {
   fx.stop();
-  for (const t of [resultTimer, switchTimer, awayTimer, hintTimer]) clearTimeout(t);
+  for (const t of [resultTimer, awayTimer, hintTimer]) clearTimeout(t);
   clearInterval(heartTimer);
-  switchTimer = heartTimer = awayTimer = null;
+  heartTimer = awayTimer = null;
 }
 
 const CODE = /^[2-9A-HJKMNP-Z]{5}$/;
@@ -155,7 +155,7 @@ function enter(code) {
     status: (s) => { status = s; watchAway(); render(); },
     open: () => {
       if (!log.length) sound.jackpot();
-      deadline = Math.max(deadline, Date.now() + 10000); // 切れていた間に時間切れにしない
+      if (state.phase !== "reveal") deadline = Math.max(deadline, Date.now() + 10000); // 切れていた間に時間切れにしない
       reportStart();
       sendHello();
       render();
@@ -243,10 +243,10 @@ function append(ev) {
   if (ev.t === "reveal") {
     reportResult();
     const level = heat(before);
-    if (!level) return land(before, level);
     // 溜めの長さは毎回変える。ソルトから決めるので2人の画面でそろう
     held = before;
-    const hold = 1500 + (parseInt(ev.salt.slice(0, 4), 16) / 65535) * 1500 + (level === 2 ? 700 : 0);
+    const hold = 1300 + 400 * level + (parseInt(ev.salt.slice(0, 4), 16) / 65535) * (level ? 1500 : 700);
+    sound.murmur(hold);
     fx.roulette(chairs, before.chairs, ev.chair, hold, () => { land(before, level); render(); });
   }
 }
@@ -261,6 +261,8 @@ function land(before, level) {
   const gap = Math.abs(last.seat - last.trap);
   result = { ...last, lost: before.score[p], streak, close: level > 0 && [1, CHAIRS - 1].includes(gap) };
 
+  fx.audience(last.shock ? "shock" : "safe", level);
+  last.shock ? sound.gasp(level) : sound.cheer(level);
   if (last.shock) sound.shock();
   else level ? sound.jackpot() : sound.safe();
   if (level) {
@@ -334,8 +336,8 @@ async function receive(msg) {
   } else if (msg.t === "want" && msg.n === log.length && state.phase === "over") {
     wants[1 - me] = true;
     maybeRematch();
-  } else if (msg.t === "say" && LINES[msg.k] && msg.n >= 1 && msg.n <= CHAIRS) {
-    addChat(LINES[msg.k](Math.trunc(msg.n)), false);
+  } else if (msg.t === "say" && LINES[msg.k] && Number.isInteger(msg.n) && msg.n >= 0 && msg.n <= CHAIRS) {
+    addChat(LINES[msg.k](msg.n), false);
   }
   render();
 }
@@ -382,30 +384,25 @@ $("act").onclick = async () => {
     emit({ t: "commit", hash });
   } else if (state.phase === "sit" && pick) {
     emit({ t: "sit", chair: pick });
-  } else if (state.phase === "reveal") {
-    reveal();
   }
 };
 
-function reveal() {
-  if (state?.phase !== "reveal" || setter(state) !== me) return;
-  emit({ t: "reveal", ...saved.trap });
-}
-
 // 知らない人同士なので自由入力にはせず、番号だけを差し替える定型文にする
 const LINES = [(n) => `${n}番は安全`, (n) => `${n}番に仕掛けた`, () => "本当にそこでいい？", () => "読めてるよ", () => "参りました"];
-$("say-n").append(...Array.from({ length: CHAIRS }, (_, i) => new Option(`${i + 1}番`, i + 1)));
-$("say").append(...LINES.map((line, k) => {
+const sayButton = (k, n) => {
   const b = document.createElement("button");
-  b.onclick = () => {
-    const n = +$("say-n").value;
-    if (link.send({ t: "say", k, n })) addChat(line(n), true);
-  };
+  b.textContent = LINES[k](n);
+  b.dataset.n = n;
+  b.onclick = () => link.send({ t: "say", k, n }) && addChat(LINES[k](n), true);
   return b;
-}));
-const labelLines = () => [...$("say").querySelectorAll("button")].forEach((b, k) => (b.textContent = LINES[k]($("say-n").value)));
-$("say-n").onchange = labelLines;
-labelLines();
+};
+const descending = Array.from({ length: CHAIRS }, (_, i) => CHAIRS - i);
+// 番号の要らない言葉を上に、番号つきは大きい順に1種類1行で並べる
+for (const buttons of [[2, 3, 4].map((k) => sayButton(k, 0)), ...[0, 1].map((k) => descending.map((n) => sayButton(k, n)))]) {
+  const row = document.createElement("div");
+  row.append(...buttons);
+  $("say").append(row);
+}
 
 function addChat(text, mine) {
   const li = document.createElement("li");
@@ -418,17 +415,18 @@ function addChat(text, mine) {
 
 setInterval(() => {
   const el = $("clock");
-  const running = room && !forfeited && canAct() && ["set", "sit"].includes(state?.phase);
+  const running = room && !forfeited && canAct() && state?.phase !== "over";
   if (!running) return void (el.textContent = "");
-  if (clockKey !== log.length) { clockKey = log.length; deadline = Date.now() + TURN_MS; }
+  if (clockKey !== log.length) { clockKey = log.length; deadline = Date.now() + (state.phase === "reveal" ? SWITCH_MS : TURN_MS); }
   const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
   const mine = author(state) === me;
   if (el.textContent !== String(left)) {
     el.textContent = left;
     el.classList.toggle("short", left <= 3);
-    if (mine && left <= 3 && left > 0) sound.tick(1 - left / 3);
+    if ((mine || state.phase === "reveal") && left <= 3 && left > 0) sound.tick(1 - left / 3);
   }
   if (left === 0 && mine) {
+    if (state.phase === "reveal") return emit({ t: "reveal", ...saved.trap });
     pick ??= state.chairs[Math.floor(Math.random() * state.chairs.length)];
     $("act").onclick();
   }
@@ -495,8 +493,8 @@ function prompt_() {
 
   if (sitter(state) === me) {
     const role = "座る番";
-    if (state.phase === "set") return { role, big: "相手が仕掛けている" };
-    if (state.phase === "reveal") return { role, big: `${state.seat}番に着席`, sub: "相手がスイッチを握っている" };
+    if (state.phase === "set") return { role, big: "相手が\n仕掛けている" };
+    if (state.phase === "reveal") return { role, big: `${state.seat}番に着席`, sub: "まもなく通電" };
     return pick
       ? { role, big: `${pick}番の前`, sub: "相手に見えている", act: `${pick}番に座る` }
       : { role, big: "イスを選ぶ", sub: "選んだだけでは座らない" };
@@ -508,7 +506,7 @@ function prompt_() {
       ? { role, big: `${pick}番`, sub: "相手には見えていない", act: "電流を仕掛ける" }
       : { role, big: "電流を流すイスを選ぶ" };
   if (state.phase === "reveal")
-    return { role, big: `相手は\n${state.seat}番に座った`, sub: `仕掛けたのは${saved.trap?.chair}番`, act: "スイッチを入れる" };
+    return { role, big: `相手は\n${state.seat}番に座った`, sub: `仕掛けたのは${saved.trap?.chair}番` };
   return { role, big: peerPick ? `相手は\n${peerPick}番の前` : "相手が選んでいる", sub: `仕掛けたのは${saved.trap?.chair}番` };
 }
 
@@ -550,7 +548,7 @@ function render() {
 
   const p = prompt_();
   for (const k of ["role", "big", "sub"]) if ($(k).textContent !== (p[k] ?? "")) $(k).textContent = p[k] ?? "";
-  if (!["set", "sit"].includes(state.phase) || !canAct()) $("clock").textContent = "";
+  if (state.phase === "over" || !canAct()) $("clock").textContent = "";
   $("act").hidden = !p.act;
   $("act").textContent = p.act ?? "";
   $("act").disabled = !forfeited && status !== "blocked" && !canAct();
@@ -568,11 +566,11 @@ function render() {
     b.setAttribute("aria-label", `${n}番のイス${gone ? "（なし）" : n === trap ? "（電流）" : ""}`);
   });
 
-  for (const b of $("say").querySelectorAll("button")) b.disabled = status !== "connected";
-
-  const mySwitch = state.phase === "reveal" && setter(state) === me;
-  if (mySwitch) switchTimer ??= setTimeout(reveal, SWITCH_MS);
-  else { clearTimeout(switchTimer); switchTimer = null; }
+  for (const b of $("say").querySelectorAll("button")) {
+    const n = +b.dataset.n;
+    b.hidden = n > 0 && !s.chairs.includes(n); // なくなったイスの話はできない
+    b.disabled = status !== "connected";
+  }
 
   const beating = state.phase === "reveal" && level > 0;
   if (beating) heartTimer ??= setInterval(sound.heart, level === 2 ? 500 : 750);
