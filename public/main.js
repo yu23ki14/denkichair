@@ -1,0 +1,556 @@
+import {
+  initial, apply, author, sitter, setter, commitment, randomHex, heat, reach, cliff, CHAIRS, GOAL, MAX_SHOCKS,
+} from "./game.js";
+import { Link, Queue } from "./net.js";
+import * as sound from "./sound.js";
+import * as fx from "./fx.js";
+import { playerId } from "./ranking.js";
+
+const $ = (id) => document.getElementById(id);
+const RESULT_MS = 3400;
+const TURN_MS = 10000;
+const NO_SHOW_MS = 12000; // 始まる前に相手が来なければ、別の相手を探す
+const FORFEIT_MS = 30000; // 途中で消えた相手を待つ時間
+const SWITCH_MS = 8000; // 仕掛けた側が放置しても、この時間で通電する
+
+const FATAL_TEXT = {
+  notfound: "この対戦はもう終わっている。",
+  full: "この対戦には入れない。",
+  ended: "離れている間に、対戦が終わった。",
+  searching: "別のタブで相手を探している。",
+  replaced: "この対戦は別のタブで開かれている。",
+  badtoken: "接続に失敗した。もう一度入ってください。",
+  cheat: "相手のデータが仕掛けたときの記録と一致しないため、対戦を中止した。",
+};
+const REASON_TEXT = { goal: "40点到達", shocks: "3回感電", chairs: "残り1脚" };
+
+let queue, hintTimer, awayTimer;
+let forfeited = false;
+let deadline = 0, clockKey = -1; // いまの手番の締め切りと、それを決めたログ位置
+let room, link, state, me = null, log, status, saved;
+let pick = null;       // 自分がいま選んでいるイス（未確定）
+let peerPick = null;   // 相手が前に立っているイス
+let result = null;     // 直前の結果を見せている間だけ入る
+let held = null;       // 通電の溜めの間、画面に残しておく直前の局面
+let shown = [0, 0];    // 得点板に出している数字（増減のアニメーション用）
+let game = 0, base = 0; // いまが何試合目か、その試合が始まったログの位置
+let wants = [false, false];
+let busy = false;
+let incoming = Promise.resolve();
+let resultTimer, switchTimer, heartTimer;
+
+/* ---------- 入口 ---------- */
+
+function show(id) {
+  for (const s of ["home", "lobby", "game"]) $(s).hidden = s !== id;
+}
+
+/** 待合室と部屋の両方から抜ける */
+function quit() {
+  queue?.close();
+  if (link && !forfeited) link.sendWs({ t: "leave" });
+  link?.close();
+  queue = link = room = null;
+  forfeited = false;
+  resetTimers();
+  sessionStorage.removeItem("current");
+  document.body.className = "";
+}
+
+function home(error = "") {
+  quit();
+  $("home-error").textContent = error;
+  show("home");
+}
+
+function resetTimers() {
+  fx.stop();
+  for (const t of [resultTimer, switchTimer, awayTimer, hintTimer]) clearTimeout(t);
+  clearInterval(heartTimer);
+  switchTimer = heartTimer = awayTimer = null;
+}
+
+$("start").onclick = search;
+$("next").onclick = search;
+
+/** 待合室に並ぶ。対戦中の部屋があれば出る */
+function search() {
+  quit();
+  $("home-error").textContent = "";
+  $("lobby-status").textContent = "";
+  show("lobby");
+  hintTimer = setTimeout(() => {
+    $("lobby-status").textContent = "人が少ない時間かもしれない。この画面のまま待てば、見つかったときに音で知らせる。";
+  }, 15000);
+  queue = new Queue(playerId, {
+    found: (code) => { clearTimeout(hintTimer); enter(code); },
+    fatal: (reason) => home(FATAL_TEXT[reason]),
+  });
+}
+
+function enter(code) {
+  room = code;
+  const key = `room:${code}`;
+  try { saved = JSON.parse(sessionStorage.getItem(key)); } catch { saved = null; }
+  saved ??= { token: randomHex(), log: [], trap: null };
+  log = [];
+  me = state = pick = peerPick = result = held = null;
+  shown = [0, 0];
+  game = base = 0;
+  wants = [false, false];
+  busy = false;
+  incoming = Promise.resolve();
+  status = "connecting";
+  save();
+  clockKey = -1;
+  sessionStorage.setItem("current", code);
+  $("log").replaceChildren();
+  $("home-error").textContent = "";
+  show("lobby");
+  render();
+  link = new Link(code, saved.token, {
+    welcome, message,
+    status: (s) => { status = s; watchAway(); render(); },
+    open: () => {
+      if (!log.length) sound.jackpot();
+      deadline = Math.max(deadline, Date.now() + 10000); // 切れていた間に時間切れにしない
+      reportStart();
+      sendHello();
+      render();
+    },
+    fatal: (reason) => home(FATAL_TEXT[reason]),
+  });
+}
+
+/** 相手がいない状態が続いたら、開始前なら探し直し、途中なら不戦勝にする */
+function watchAway() {
+  const away = ["waiting", "peer-left", "peer-gone", "blocked"].includes(status);
+  if (!away) { clearTimeout(awayTimer); awayTimer = null; return; }
+  if (!log.length) {
+    if (status === "blocked" || status === "peer-gone") search();
+    else awayTimer ??= setTimeout(search, NO_SHOW_MS);
+  } else if (status === "peer-gone") {
+    forfeit();
+  } else if (status !== "blocked") {
+    awayTimer ??= setTimeout(forfeit, FORFEIT_MS);
+  }
+}
+
+function forfeit() {
+  if (forfeited) return;
+  if (state.phase === "over" && state.winner !== me) return;
+  link.sendWs({ t: "forfeit", game });
+  if (state.phase === "over") return;
+  forfeited = true;
+  link.close();
+  sessionStorage.removeItem("current");
+  sound.win();
+  render();
+}
+
+function save() {
+  sessionStorage.setItem(`room:${room}`, JSON.stringify(saved));
+}
+
+function welcome({ slot, first }) {
+  if (state) return reportResult();
+  me = slot;
+  state = initial(first);
+  try {
+    for (const ev of saved.log) advance(ev);
+  } catch (e) { console.error("saved log is broken", e); }
+  shown = [...state.score];
+  reportResult();
+  render();
+}
+
+for (const b of document.querySelectorAll("[data-rules]")) b.onclick = () => $("rules").showModal();
+for (const b of document.querySelectorAll("[data-leave]"))
+  b.onclick = () => {
+    if (link && !forfeited && log.length && state.phase !== "over" && !confirm("途中で退出すると負けになります。退出しますか？")) return;
+    home();
+  };
+
+/* ---------- 同期 ---------- */
+
+const sendHello = () => link.send({ t: "hello", n: log.length, want: wants[me], pick });
+
+function advance(ev) {
+  state = apply(state, ev); // 不正なら例外になり、ログは汚れない
+  log.push(ev);
+  if (ev.t === "again") { game++; base = log.length; }
+}
+
+const reportStart = () => link.sendWs({ t: "start", game, player: playerId });
+
+/** 終わった試合をサーバーへ申告する。何度送っても記録は1回 */
+function reportResult() {
+  if (state?.phase === "over") link?.sendWs({ t: "result", game, base, log: log.slice(base), player: playerId });
+}
+
+function append(ev) {
+  const before = state;
+  advance(ev);
+  saved.log = log;
+  save();
+  pick = peerPick = null;
+  if (ev.t === "sit") sound.sit();
+  if (ev.t === "again") { wants = [false, false]; shown = [0, 0]; reportStart(); }
+  if (ev.t === "reveal") {
+    reportResult();
+    const level = heat(before);
+    if (!level) return land(before, level);
+    // 溜めの長さは毎回変える。ソルトから決めるので2人の画面でそろう
+    held = before;
+    const hold = 1500 + (parseInt(ev.salt.slice(0, 4), 16) / 65535) * 1500 + (level === 2 ? 700 : 0);
+    fx.roulette(chairs, before.chairs, ev.chair, hold, () => { land(before, level); render(); });
+  }
+}
+
+/** 通電の結果を画面に出す */
+function land(before, level) {
+  held = null;
+  const last = state.history.at(-1);
+  const p = last.sitter;
+  let streak = 0;
+  for (const h of state.history.filter((h) => h.sitter === p).reverse()) { if (h.shock) break; streak++; }
+  const gap = Math.abs(last.seat - last.trap);
+  result = { ...last, lost: before.score[p], streak, close: level > 0 && [1, CHAIRS - 1].includes(gap) };
+
+  if (last.shock) sound.shock();
+  else level ? sound.jackpot() : sound.safe();
+  if (level) {
+    fx.burst(chairs[last.seat - 1], last.shock ? 26 : 10 + level * 8);
+    if (!last.shock) fx.float(chairs[last.seat - 1], `+${last.seat}`);
+  }
+  fx.count(before.score[p], state.score[p], level ? 900 : 300, (v) => { shown[p] = v; renderBoard(); });
+  clearTimeout(resultTimer);
+  resultTimer = setTimeout(() => {
+    result = null;
+    announce(before);
+    render();
+  }, RESULT_MS);
+}
+
+/** 局面が変わった瞬間だけ割り込みを出す */
+function announce(before) {
+  if (state.phase === "over") {
+    if (state.winner === me) { sound.win(); fx.rain(); }
+    return;
+  }
+  const who = (p) => (p === me ? "あなた" : "相手");
+  const fresh = (f) => [me, 1 - me].find((p) => f(state, p) && !f(before, p));
+  const r = fresh(reach), c = fresh(cliff);
+  if (r !== undefined) fx.cutin("リーチ", `${who(r)}はあと${GOAL - state.score[r]}点`);
+  else if (c !== undefined) fx.cutin("崖っぷち", `${who(c)}は次の感電で負け`);
+  else if (heat(state) && !heat(before)) fx.cutin("勝負どころ", "ここからが本番");
+  else return;
+  sound.alarm();
+}
+
+function emit(ev) {
+  const i = log.length;
+  append(ev);
+  link.send({ t: "ev", i, ev }); // 届かなくても、つなぎ直したときの hello で補われる
+  render();
+}
+
+function message(msg) {
+  const from = link;
+  incoming = incoming
+    .then(() => (from === link ? receive(msg) : null))
+    .catch((e) => {
+      console.error("rejected", e);
+      if (from === link) home(FATAL_TEXT.cheat);
+    });
+}
+
+async function receive(msg) {
+  if (msg.t === "ev") {
+    if (msg.i < log.length) return;
+    if (msg.i > log.length) return void sendHello();
+    if (author(state) === me) throw new Error("not their turn");
+    if (msg.ev?.t === "reveal") {
+      const { chair, salt } = msg.ev;
+      // コミット時のログ位置は、着席の1つ前
+      const hash = await commitment(room, log.length - 2, chair, salt);
+      if (hash !== state.commit) throw new Error("commitment mismatch");
+    }
+    append(msg.ev);
+  } else if (msg.t === "hello") {
+    if (!Number.isInteger(msg.n) || msg.n < 0) return;
+    for (let i = msg.n; i < log.length; i++) link.send({ t: "ev", i, ev: log[i] });
+    if (msg.n === log.length) {
+      if (state.phase === "over") wants[1 - me] = msg.want === true;
+      setPeerPick(msg.pick);
+      maybeRematch();
+    }
+  } else if (msg.t === "pick" && msg.n === log.length) {
+    setPeerPick(msg.chair);
+  } else if (msg.t === "want" && msg.n === log.length && state.phase === "over") {
+    wants[1 - me] = true;
+    maybeRematch();
+  } else if (msg.t === "say" && LINES[msg.k] && msg.n >= 1 && msg.n <= CHAIRS) {
+    addChat(LINES[msg.k](Math.trunc(msg.n)), false);
+  }
+  render();
+}
+
+function setPeerPick(chair) {
+  peerPick = state.phase === "sit" && sitter(state) !== me && state.chairs.includes(chair) ? chair : null;
+}
+
+// 再戦の開始をログに書くのは常に部屋を作った側。2人が同時に書いて食い違うのを防ぐ
+function maybeRematch() {
+  if (me === 0 && wants[0] && wants[1] && state.phase === "over") emit({ t: "again" });
+}
+
+/* ---------- 操作 ---------- */
+
+const canAct = () => status === "connected" && !result && !held && !busy;
+
+function choose(chair) {
+  if (!canAct() || author(state) !== me || !["set", "sit"].includes(state.phase)) return;
+  pick = chair;
+  // 座る側の迷いだけを見せる。仕掛ける側の選択は送らない
+  if (state.phase === "sit") link.send({ t: "pick", n: log.length, chair });
+  render();
+}
+
+$("act").onclick = async () => {
+  if (forfeited) return search();
+  if (status === "blocked") return link.retryNow();
+  if (!canAct()) return;
+  if (state.phase === "over") {
+    wants[me] = true;
+    link.send({ t: "want", n: log.length });
+    maybeRematch();
+    return render();
+  }
+  if (author(state) !== me) return;
+  if (state.phase === "set" && pick) {
+    busy = true;
+    const chair = pick, salt = randomHex(), current = link;
+    const hash = await commitment(room, log.length, chair, salt);
+    busy = false;
+    if (current !== link) return;
+    saved.trap = { chair, salt };
+    emit({ t: "commit", hash });
+  } else if (state.phase === "sit" && pick) {
+    emit({ t: "sit", chair: pick });
+  } else if (state.phase === "reveal") {
+    reveal();
+  }
+};
+
+function reveal() {
+  if (state?.phase !== "reveal" || setter(state) !== me) return;
+  emit({ t: "reveal", ...saved.trap });
+}
+
+// 知らない人同士なので自由入力にはせず、番号だけを差し替える定型文にする
+const LINES = [(n) => `${n}番は安全`, (n) => `${n}番に仕掛けた`, () => "本当にそこでいい？", () => "読めてるよ", () => "参りました"];
+$("say-n").append(...Array.from({ length: CHAIRS }, (_, i) => new Option(`${i + 1}番`, i + 1)));
+$("say").append(...LINES.map((line, k) => {
+  const b = document.createElement("button");
+  b.onclick = () => {
+    const n = +$("say-n").value;
+    if (link.send({ t: "say", k, n })) addChat(line(n), true);
+  };
+  return b;
+}));
+const labelLines = () => [...$("say").querySelectorAll("button")].forEach((b, k) => (b.textContent = LINES[k]($("say-n").value)));
+$("say-n").onchange = labelLines;
+labelLines();
+
+function addChat(text, mine) {
+  const li = document.createElement("li");
+  li.textContent = text;
+  if (mine) li.className = "me";
+  $("log").append(li);
+  while ($("log").childElementCount > 50) $("log").firstChild.remove();
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+setInterval(() => {
+  const el = $("clock");
+  const running = room && !forfeited && canAct() && ["set", "sit"].includes(state?.phase);
+  if (!running) return void (el.textContent = "");
+  if (clockKey !== log.length) { clockKey = log.length; deadline = Date.now() + TURN_MS; }
+  const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+  const mine = author(state) === me;
+  if (el.textContent !== String(left)) {
+    el.textContent = left;
+    el.classList.toggle("short", left <= 3);
+    if (mine && left <= 3 && left > 0) sound.tick(1 - left / 3);
+  }
+  if (left === 0 && mine) {
+    pick ??= state.chairs[Math.floor(Math.random() * state.chairs.length)];
+    $("act").onclick();
+  }
+}, 200);
+
+/* ---------- 描画 ---------- */
+
+const chairs = Array.from({ length: CHAIRS }, (_, i) => {
+  const b = document.createElement("button");
+  b.style.setProperty("--a", `${(i + 1) * 30}deg`);
+  b.innerHTML = `<svg aria-hidden="true"><use href="#chair"/></svg><span>${i + 1}</span>`;
+  b.onclick = () => choose(i + 1);
+  $("ring").append(b);
+  return b;
+});
+
+/** 画面に出す局面。溜めの間は結果を先に漏らさない */
+const view = () => held ?? state;
+
+const bolt = (on) => `<svg class="${on ? "on" : ""}" aria-hidden="true"><use href="#bolt"/></svg>`;
+
+function renderBoard() {
+  const state = view();
+  // 結果を見せている間は、攻守が次に移る前の枠を光らせておく
+  const turn = result ? state.history.length - 1 : state.turn;
+  const rows = [state.first, 1 - state.first].map((p, half) => {
+    let cells = "";
+    for (let r = 0; r < 8; r++) {
+      const t = r * 2 + half, h = state.history[t];
+      const cls = [h?.shock && "shock", t === turn && (result || state.phase !== "over") && "now"].filter(Boolean).join(" ");
+      cells += `<td class="${cls}">${h ? (h.shock ? `<span aria-label="感電">${bolt(true)}</span>` : h.seat) : ""}</td>`;
+    }
+    const bolts = Array.from({ length: MAX_SHOCKS }, (_, i) => bolt(i < state.shocks[p])).join("");
+    return `<tr><th scope="row">${p === me ? "自分" : "相手"} <span role="img" aria-label="感電${state.shocks[p]}回">${bolts}</span></th>${cells}<td>${shown[p]}</td></tr>`;
+  });
+  $("board").tBodies[0].innerHTML = rows.join("");
+}
+
+/** 中央に出す { role, big, sub, act } を局面から決める */
+function prompt_() {
+  if (forfeited) return { big: "不戦勝", sub: "相手が退出した", act: "次の相手を探す" };
+
+  if (status === "blocked")
+    return { big: "直接つながらない", sub: "回線の制限が原因かもしれない。Wi-Fiとモバイル回線を切り替えて試してください。", act: "つなぎ直す" };
+
+  if (held) return { role: sitter(held) === me ? "あなた" : "相手", big: `${held.seat}番`, sub: "光が止まったイスに電流" };
+
+  if (result) {
+    const role = result.sitter === me ? "あなた" : "相手";
+    if (result.shock)
+      return { role, big: "感電", sub: result.lost ? `${result.lost}点が0点に` : `感電${state.shocks[result.sitter]}回目` };
+    const streak = result.streak >= 3 ? `${result.streak}連続セーフ。` : "";
+    return { role, big: `セーフ\n+${result.seat}`, sub: `${streak}電流は${result.close ? "隣の" : ""}${result.trap}番だった` };
+  }
+
+  if (state.phase === "over") {
+    const big = state.winner === "draw" ? "引き分け" : state.winner === me ? "勝ち" : "負け";
+    const sub = `${REASON_TEXT[state.reason]}　${state.score[me]}対${state.score[1 - me]}`;
+    if (["peer-left", "peer-gone"].includes(status)) return { big, sub: `${sub}　相手は退出した` };
+    return wants[me]
+      ? { big, sub: `${sub}　相手の返事を待っている` }
+      : { big, sub: wants[1 - me] ? `${sub}　相手は再戦を希望` : sub, act: "もう一回" };
+  }
+
+  if (sitter(state) === me) {
+    const role = "座る番";
+    if (state.phase === "set") return { role, big: "相手が仕掛けている" };
+    if (state.phase === "reveal") return { role, big: `${state.seat}番に着席`, sub: "相手がスイッチを握っている" };
+    return pick
+      ? { role, big: `${pick}番の前`, sub: "相手に見えている", act: `${pick}番に座る` }
+      : { role, big: "イスを選ぶ", sub: "選んだだけでは座らない" };
+  }
+
+  const role = "仕掛ける番";
+  if (state.phase === "set")
+    return pick
+      ? { role, big: `${pick}番`, sub: "相手には見えていない", act: "電流を仕掛ける" }
+      : { role, big: "電流を流すイスを選ぶ" };
+  if (state.phase === "reveal")
+    return { role, big: `相手は\n${state.seat}番に座った`, sub: `仕掛けたのは${saved.trap?.chair}番`, act: "スイッチを入れる" };
+  return { role, big: peerPick ? `相手は\n${peerPick}番の前` : "相手が選んでいる", sub: `仕掛けたのは${saved.trap?.chair}番` };
+}
+
+const STATUS_TEXT = {
+  waiting: "相手を待っている",
+  connecting: "相手とつないでいる",
+  connected: "接続中",
+  "peer-left": "相手が切断。30秒待っている",
+  "peer-gone": "相手は退出した",
+  offline: "通信が切れた。つなぎ直している",
+  blocked: "つながらない",
+};
+
+function render() {
+  if (!room) return;
+  if (!$("lobby").hidden) $("lobby-status").textContent = "見つかった。つないでいる。";
+  $("conn").textContent = forfeited ? "対戦終了" : STATUS_TEXT[status];
+  $("mute").textContent = sound.isMuted() ? "音を出す" : "音を消す";
+
+  const started = state && (log.length || ["connected", "blocked"].includes(status) || !$("game").hidden);
+  if (!started) return;
+  show("game");
+
+  const s = view();
+  const level = result ? 0 : heat(s);
+  const setting = result ? result.sitter !== me : s.phase !== "over" && setter(s) === me;
+  document.body.classList.toggle("setting", setting && !result?.shock);
+  document.body.classList.toggle("shock", !!result?.shock);
+  document.body.classList.toggle("hot", level > 0);
+  document.body.classList.toggle("hotter", level === 2);
+  document.body.classList.toggle("seated", s.phase === "reveal");
+  $("after").hidden = state.phase !== "over" || !!held || !!result;
+
+  renderBoard();
+
+  const p = prompt_();
+  for (const k of ["role", "big", "sub"]) if ($(k).textContent !== (p[k] ?? "")) $(k).textContent = p[k] ?? "";
+  if (!["set", "sit"].includes(state.phase) || !canAct()) $("clock").textContent = "";
+  $("act").hidden = !p.act;
+  $("act").textContent = p.act ?? "";
+  $("act").disabled = !forfeited && status !== "blocked" && !canAct();
+
+  const choosing = canAct() && author(state) === me && ["set", "sit"].includes(state.phase);
+  const picked = result?.seat ?? s.seat ?? pick ?? peerPick;
+  const trap = result ? result.trap : ["sit", "reveal"].includes(s.phase) && setter(s) === me ? saved.trap?.chair : null;
+  chairs.forEach((b, i) => {
+    const n = i + 1;
+    const gone = !s.chairs.includes(n) && n !== result?.seat;
+    const wins = !gone && !result && s.phase !== "over" && s.score[sitter(s)] + n >= GOAL;
+    b.className = ["chair", gone && "gone", wins && "win", n === picked && "pick", n === trap && "trap"].filter(Boolean).join(" ");
+    b.disabled = gone || !choosing;
+    b.setAttribute("aria-pressed", n === picked);
+    b.setAttribute("aria-label", `${n}番のイス${gone ? "（なし）" : n === trap ? "（電流）" : ""}`);
+  });
+
+  for (const b of $("say").querySelectorAll("button")) b.disabled = status !== "connected";
+
+  const mySwitch = state.phase === "reveal" && setter(state) === me;
+  if (mySwitch) switchTimer ??= setTimeout(reveal, SWITCH_MS);
+  else { clearTimeout(switchTimer); switchTimer = null; }
+
+  const beating = state.phase === "reveal" && level > 0;
+  if (beating) heartTimer ??= setInterval(sound.heart, level === 2 ? 500 : 750);
+  else { clearInterval(heartTimer); heartTimer = null; }
+}
+
+$("post").onclick = async () => {
+  const marks = (p) => state.history.filter((h) => h.sitter === p).map((h) => (h.shock ? "⚡" : "🟩")).join("");
+  const outcome = state.winner === "draw" ? "引き分け" : state.winner === me ? "勝った！" : "負けた…";
+  const text = [
+    `電気イスゲームで${outcome} ${state.score[me]}対${state.score[1 - me]}（${REASON_TEXT[state.reason]}）`,
+    `自分 ${marks(me)}`,
+    `相手 ${marks(1 - me)}`,
+    "#電気イスゲーム",
+  ].join("\n");
+  const url = `${location.origin}/`;
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ text, url }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  open(`https://x.com/intent/post?${new URLSearchParams({ text: `${text}\n`, url })}`, "_blank", "noopener");
+};
+
+$("mute").onclick = () => { sound.toggleMute(); render(); };
+
+// 再読み込みしたときは、続きの対戦に戻る
+const current = sessionStorage.getItem("current");
+if (current) enter(current);
+else home();

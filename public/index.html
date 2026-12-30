@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>電気イスゲーム</title>
+<meta name="description" content="12脚のうち1脚に電流。知らない誰かと1対1で読み合う、2人用の心理戦。">
+<meta property="og:title" content="電気イスゲーム">
+<meta property="og:description" content="12脚のうち1脚に電流。座れば得点、外せば0点。">
+<meta property="og:image" content="/ogp.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#dfe2da">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='4' fill='%23ffcf00'/><path d='M19 3 7 18h7l-2 11 13-16h-8z' fill='%2315171a'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="chair" viewBox="0 0 48 60">
+    <path style="fill:var(--wood)" d="M11 2h26v31h-3V5H14v28h-3z"/>
+    <path style="fill:var(--face)" d="M14 5h20v19H14z"/>
+    <path style="fill:var(--wood)" d="M5 25h6v3H5zM37 25h6v3h-6zM5 28h3v8H5zM40 28h3v8h-3zM5 34h38v6H5zM7 40h4v18H7zM37 40h4v18h-4zM11 49h26v3H11z"/>
+  </symbol>
+  <symbol id="bolt" viewBox="0 0 24 24"><path d="M14.5 1 4 13.5h6.5L8.5 23 20 9.5h-7z"/></symbol>
+</svg>
+
+<main id="home" class="screen" hidden>
+  <h1><svg aria-hidden="true"><use href="#bolt"/></svg>電気イス<br>ゲーム</h1>
+  <p class="lead">12脚のうち、1脚だけ電流が流れている。</p>
+  <button id="start" class="btn primary">対戦する</button>
+  <p id="home-error" class="error" role="alert"></p>
+  <div class="row">
+    <button class="link" data-rules>ルールを見る</button>
+    <button class="link" data-ranking>ランキング</button>
+  </div>
+</main>
+
+<main id="lobby" class="screen" hidden>
+  <p id="searching">相手を<br>探している</p>
+  <p id="lobby-status" role="status"></p>
+  <button class="btn" data-leave>やめる</button>
+  <button class="link" data-rules>ルールを見る</button>
+</main>
+
+<main id="game" hidden>
+  <header>
+    <span id="conn" role="status"></span>
+    <button class="link" id="mute"></button>
+    <button class="link" data-rules>ルール</button>
+    <button class="link" data-leave>退出</button>
+  </header>
+  <table id="board">
+    <thead><tr><th></th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th><th>計</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <section id="ring" aria-label="イス">
+    <div id="center">
+      <p id="role"></p>
+      <p id="big" aria-live="polite"></p>
+      <p id="sub"></p>
+      <p id="clock"></p>
+      <button id="act" class="btn primary"></button>
+    </div>
+  </section>
+  <div id="after" class="row">
+    <button id="next" class="btn">次の相手</button>
+    <button id="post" class="btn">結果を投稿</button>
+    <button class="btn" data-ranking>ランキング</button>
+  </div>
+  <section id="chat" aria-label="揺さぶり">
+    <ol id="log" aria-live="polite"></ol>
+    <div id="say">
+      <select id="say-n" aria-label="揺さぶりに使うイスの番号"></select>
+    </div>
+  </section>
+</main>
+
+<div id="cutin" role="status"><strong></strong><span></span></div>
+<div id="fx" aria-hidden="true"></div>
+
+<dialog id="ranking">
+  <h2>ランキング</h2>
+  <p>直近7日の勝利数。同じ相手からの勝ちは、24時間で3回まで数える。</p>
+  <ol id="ranks"></ol>
+  <p id="ranks-note"></p>
+  <form id="rename">
+    <label for="name">載せる名前（10文字まで。誰でも見られる）</label>
+    <div class="row">
+      <input id="name" maxlength="10" autocomplete="nickname" required>
+      <button class="btn">保存</button>
+    </div>
+    <p id="name-error" class="error" role="alert"></p>
+  </form>
+  <form method="dialog"><button class="btn">閉じる</button></form>
+</dialog>
+
+<dialog id="rules">
+  <h2>ルール</h2>
+  <ol>
+    <li>片方が1脚に電流を仕掛け、もう片方が座るイスを選ぶ。1ターンごとに交代。</li>
+    <li>電流がなければ、イスの番号がそのまま得点。座ったイスはなくなる。</li>
+    <li>電流のイスに座ると、それまでの得点は0に戻る。そのイスは残る。</li>
+    <li>先に40点で勝ち。3回感電したら負け。</li>
+    <li>残り1脚になったら終了し、得点の多いほうが勝ち。</li>
+    <li>持ち時間は1手10秒。過ぎると自動で決まる。途中で退出すると負け。</li>
+  </ol>
+  <p>座る側がどのイスの前にいるかは、相手に見えている。揺さぶりの言葉は嘘でもいい。</p>
+  <form method="dialog"><button class="btn">閉じる</button></form>
+</dialog>
+</body>
+</html>
