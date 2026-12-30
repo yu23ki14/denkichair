@@ -9,6 +9,14 @@ const FORFEIT_AFTER = 28 * 1000; // クライアントは30秒待ってから申
 
 const PLAYER_ID = /^[0-9a-f]{32}$/;
 
+const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // 見間違えやすい文字を除いた31文字
+const newCode = () =>
+  Array.from({ length: 5 }, () => {
+    let b;
+    do b = crypto.getRandomValues(new Uint8Array(1))[0]; while (b >= 248); // 偏りをなくす
+    return ALPHABET[b % 31];
+  }).join("");
+
 const isPlayer = (id) => typeof id === "string" && PLAYER_ID.test(id);
 
 export default {
@@ -36,7 +44,16 @@ export default {
       return new Response(null, { status: 204 });
     }
 
-    const ws = url.pathname.match(/^\/api\/(match|rooms\/([0-9a-f-]{36})\/ws)$/);
+    // 友だちとの対戦。示し合わせができるので、ランキングには数えない
+    if (url.pathname === "/api/rooms" && req.method === "POST") {
+      for (let i = 0; i < 5; i++) {
+        const code = newCode();
+        if (await env.ROOMS.getByName(code).create({ ranked: false })) return Response.json({ code });
+      }
+      return new Response("busy", { status: 503 });
+    }
+
+    const ws = url.pathname.match(/^\/api\/(match|rooms\/([0-9a-f-]{36}|[2-9A-HJKMNP-Z]{5})\/ws)$/);
     if (ws) {
       if (req.headers.get("Upgrade") !== "websocket") return new Response("expected websocket", { status: 426 });
       if (req.headers.get("Origin") !== url.origin) return new Response("forbidden", { status: 403 });
@@ -55,10 +72,12 @@ export class Room extends DurableObject {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
 
-  async create() {
+  async create({ ranked }) {
+    if (await this.ctx.storage.get("room")) return false;
     const first = crypto.getRandomValues(new Uint8Array(1))[0] & 1; // 先に座る側
-    await this.ctx.storage.put("room", { id: crypto.randomUUID(), first, tokens: [], epoch: 0 });
+    await this.ctx.storage.put("room", { id: crypto.randomUUID(), ranked, first, tokens: [], epoch: 0 });
     await this.ctx.storage.setAlarm(Date.now() + ROOM_TTL);
+    return true;
   }
 
   async alarm() {
@@ -177,14 +196,14 @@ export class Room extends DurableObject {
     const [room, me, rival, left] = await Promise.all([get("room"), get(`start:${slot}`), get(`start:${1 - slot}`), get(`left:${1 - slot}`)]);
     if (!room || this.sockets()[1 - slot] || left === undefined || Date.now() - left < FORFEIT_AFTER) return;
     await this.ctx.storage.put("room", { ...room, ended: true });
-    if (me?.game === game && rival?.game === game)
+    if (room.ranked && me?.game === game && rival?.game === game)
       await this.env.RANKING.getByName("global").record(`${room.id}:${game}`, me.player, rival.player);
   }
 
   /** 2人から同じログが届き、検算も通った試合だけをランキングに載せる */
   async result(slot, { game, base, log, player }) {
     const room = await this.ctx.storage.get("room");
-    if (!room || !Number.isInteger(game) || game < 0 || !Number.isInteger(base) || !Array.isArray(log) || !isPlayer(player)) return;
+    if (!room?.ranked || !Number.isInteger(game) || game < 0 || !Number.isInteger(base) || !Array.isArray(log) || !isPlayer(player)) return;
     // 部屋ごとに直近の1試合だけを保持する
     await this.ctx.storage.put(`result:${slot}`, { game, player, text: JSON.stringify([base, log]) });
     const [a, b] = await Promise.all([0, 1].map((s) => this.ctx.storage.get(`result:${s}`)));

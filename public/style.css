@@ -51,7 +51,10 @@ h1 { position: relative; font: 400 clamp(52px, 17vw, 68px)/1.12 var(--display); 
 h1 svg { position: absolute; right: 0; bottom: 0; width: 1.5em; height: 1.5em; fill: var(--yellow); stroke: var(--ink); stroke-width: 1; }
 label { display: block; margin-bottom: 6px; font-size: 14px; }
 #lobby { gap: 14px; }
-#searching { font: 400 clamp(44px, 14vw, 56px)/1.2 var(--display); }
+.screen h2 { font: 400 34px/1.2 var(--display); }
+#code { text-transform: uppercase; }
+#code::placeholder { text-transform: none; }
+#searching { white-space: pre-line; font: 400 clamp(44px, 14vw, 56px)/1.2 var(--display); }
 #lobby-status { min-height: 3.2em; }
 
 /* 対戦 */

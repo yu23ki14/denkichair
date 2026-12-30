@@ -34,7 +34,7 @@ export class Lobby extends DurableObject {
     // 部屋を作る待ち時間に、3人目と組まれないよう先に印をつける
     for (const ws of pair) ws.serializeAttachment({ ...ws.deserializeAttachment(), matched: true });
     const room = crypto.randomUUID();
-    await this.env.ROOMS.getByName(room).create();
+    await this.env.ROOMS.getByName(room).create({ ranked: true });
     for (const ws of pair) {
       try { ws.send(JSON.stringify({ t: "match", room })); ws.close(1000, "matched"); } catch { /* 片方が消えたら、残った側は待ち直す */ }
     }

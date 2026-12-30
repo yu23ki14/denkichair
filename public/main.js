@@ -42,7 +42,7 @@ let resultTimer, switchTimer, heartTimer;
 /* ---------- 入口 ---------- */
 
 function show(id) {
-  for (const s of ["home", "lobby", "game"]) $(s).hidden = s !== id;
+  for (const s of ["home", "friends", "lobby", "game"]) $(s).hidden = s !== id;
 }
 
 /** 待合室と部屋の両方から抜ける */
@@ -70,6 +70,44 @@ function resetTimers() {
   switchTimer = heartTimer = awayTimer = null;
 }
 
+const CODE = /^[2-9A-HJKMNP-Z]{5}$/;
+const withFriend = () => CODE.test(room ?? "");
+
+$("friend").onclick = () => { $("friend-error").textContent = ""; show("friends"); };
+
+$("create").onclick = async () => {
+  $("create").disabled = true;
+  try {
+    const res = await fetch("/api/rooms", { method: "POST" });
+    if (!res.ok) throw new Error(res.status);
+    enter((await res.json()).code);
+  } catch {
+    $("friend-error").textContent = "部屋を作れなかった。通信状況を確かめて、もう一度押してください。";
+  } finally {
+    $("create").disabled = false;
+  }
+};
+
+$("join").onsubmit = (e) => {
+  e.preventDefault();
+  const code = $("code").value.trim().toUpperCase();
+  if (CODE.test(code)) enter(code);
+  else $("friend-error").textContent = "部屋コードは5文字の英数字。";
+};
+
+$("share").onclick = async () => {
+  const url = `${location.origin}/?r=${room}`;
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try { await navigator.share({ text: `電気イスゲームで勝負。部屋コード ${room}`, url }); return; }
+    catch (e) { if (e.name === "AbortError") return; }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    $("share").textContent = "リンクをコピーした";
+    setTimeout(() => ($("share").textContent = "招待リンクを送る"), 2000);
+  } catch { prompt("このリンクを送ってください", url); }
+};
+
 $("start").onclick = search;
 $("next").onclick = search;
 
@@ -77,7 +115,9 @@ $("next").onclick = search;
 function search() {
   quit();
   $("home-error").textContent = "";
+  $("searching").textContent = "相手を\n探している";
   $("lobby-status").textContent = "";
+  $("share").hidden = true;
   show("lobby");
   hintTimer = setTimeout(() => {
     $("lobby-status").textContent = "人が少ない時間かもしれない。この画面のまま待てば、見つかったときに音で知らせる。";
@@ -106,6 +146,8 @@ function enter(code) {
   sessionStorage.setItem("current", code);
   $("log").replaceChildren();
   $("home-error").textContent = "";
+  $("share").hidden = !withFriend();
+  if (withFriend()) $("searching").textContent = code;
   show("lobby");
   render();
   link = new Link(code, saved.token, {
@@ -126,7 +168,9 @@ function enter(code) {
 function watchAway() {
   const away = ["waiting", "peer-left", "peer-gone", "blocked"].includes(status);
   if (!away) { clearTimeout(awayTimer); awayTimer = null; return; }
-  if (!log.length) {
+  if (!log.length && withFriend()) {
+    if (status === "peer-gone") home("友だちが退出した。");
+  } else if (!log.length) {
     if (status === "blocked" || status === "peer-gone") search();
     else awayTimer ??= setTimeout(search, NO_SHOW_MS);
   } else if (status === "peer-gone") {
@@ -318,7 +362,7 @@ function choose(chair) {
 }
 
 $("act").onclick = async () => {
-  if (forfeited) return search();
+  if (forfeited) return withFriend() ? home() : search();
   if (status === "blocked") return link.retryNow();
   if (!canAct()) return;
   if (state.phase === "over") {
@@ -425,7 +469,7 @@ function renderBoard() {
 
 /** 中央に出す { role, big, sub, act } を局面から決める */
 function prompt_() {
-  if (forfeited) return { big: "不戦勝", sub: "相手が退出した", act: "次の相手を探す" };
+  if (forfeited) return { big: "不戦勝", sub: "相手が退出した", act: withFriend() ? "トップに戻る" : "次の相手を探す" };
 
   if (status === "blocked")
     return { big: "直接つながらない", sub: "回線の制限が原因かもしれない。Wi-Fiとモバイル回線を切り替えて試してください。", act: "つなぎ直す" };
@@ -480,7 +524,10 @@ const STATUS_TEXT = {
 
 function render() {
   if (!room) return;
-  if (!$("lobby").hidden) $("lobby-status").textContent = "見つかった。つないでいる。";
+  if (!$("lobby").hidden) {
+    $("lobby-status").textContent = !withFriend() ? "見つかった。つないでいる。"
+      : status === "waiting" ? "部屋コードかリンクを友だちに送る。入ってくると、自動で始まる。" : `${STATUS_TEXT[status]}。`;
+  }
   $("conn").textContent = forfeited ? "対戦終了" : STATUS_TEXT[status];
   $("mute").textContent = sound.isMuted() ? "音を出す" : "音を消す";
 
@@ -496,6 +543,7 @@ function render() {
   document.body.classList.toggle("hot", level > 0);
   document.body.classList.toggle("hotter", level === 2);
   document.body.classList.toggle("seated", s.phase === "reveal");
+  $("next").hidden = withFriend();
   $("after").hidden = state.phase !== "over" || !!held || !!result;
 
   renderBoard();
@@ -552,5 +600,8 @@ $("mute").onclick = () => { sound.toggleMute(); render(); };
 
 // 再読み込みしたときは、続きの対戦に戻る
 const current = sessionStorage.getItem("current");
-if (current) enter(current);
+const invited = new URLSearchParams(location.search).get("r")?.toUpperCase() ?? "";
+if (location.search) history.replaceState(null, "", "/");
+if (CODE.test(invited)) enter(invited);
+else if (current) enter(current);
 else home();

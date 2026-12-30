@@ -31,6 +31,7 @@
   <h1><svg aria-hidden="true"><use href="#bolt"/></svg>電気イス<br>ゲーム</h1>
   <p class="lead">12脚のうち、1脚だけ電流が流れている。</p>
   <button id="start" class="btn primary">対戦する</button>
+  <button id="friend" class="btn">友だちと対戦</button>
   <p id="home-error" class="error" role="alert"></p>
   <div class="row">
     <button class="link" data-rules>ルールを見る</button>
@@ -38,9 +39,25 @@
   </div>
 </main>
 
+<main id="friends" class="screen" hidden>
+  <h2>友だちと対戦</h2>
+  <button id="create" class="btn primary">部屋を作る</button>
+  <form id="join">
+    <label for="code">招待された人は部屋コードを入力</label>
+    <div class="row">
+      <input id="code" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="例 K7M2X" required>
+      <button class="btn">入る</button>
+    </div>
+  </form>
+  <p id="friend-error" class="error" role="alert"></p>
+  <p>友だちとの対戦は、ランキングに数えない。</p>
+  <button class="link" data-leave>戻る</button>
+</main>
+
 <main id="lobby" class="screen" hidden>
-  <p id="searching">相手を<br>探している</p>
+  <p id="searching"></p>
   <p id="lobby-status" role="status"></p>
+  <button id="share" class="btn primary">招待リンクを送る</button>
   <button class="btn" data-leave>やめる</button>
   <button class="link" data-rules>ルールを見る</button>
 </main>
@@ -83,7 +100,7 @@
 
 <dialog id="ranking">
   <h2>ランキング</h2>
-  <p>直近7日の勝利数。同じ相手からの勝ちは、24時間で3回まで数える。</p>
+  <p>直近7日の勝利数。友だちとの対戦は数えない。同じ相手からの勝ちは、24時間で3回まで数える。</p>
   <ol id="ranks"></ol>
   <p id="ranks-note"></p>
   <form id="rename">
