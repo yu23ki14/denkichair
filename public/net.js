@@ -45,7 +45,6 @@ export class Link {
   // status: waiting | connecting | connected | peer-left | peer-gone | offline | blocked
   constructor(room, token, on) {
     Object.assign(this, { room, token, on, epoch: 0, retry: 0, closed: false, opened: false });
-    this.queue = Promise.resolve();
     this.onVisible = () => document.visibilityState === "visible" && this.beat();
     document.addEventListener("visibilitychange", this.onVisible);
     this.beater = setInterval(() => this.beat(), BEAT);
@@ -61,8 +60,7 @@ export class Link {
       if (ws !== this.ws) return;
       this.serverHeard = Date.now();
       if (data === "pong") return;
-      const msg = JSON.parse(data);
-      this.queue = this.queue.then(() => this.handle(msg)).catch((e) => console.error("signaling", e));
+      this.handle(JSON.parse(data));
     };
     ws.onclose = ({ code }) => {
       if (this.closed || ws !== this.ws) return;
@@ -98,7 +96,7 @@ export class Link {
     }
   }
 
-  async handle(msg) {
+  handle(msg) {
     if (this.closed) return;
     if (msg.t === "welcome") {
       this.retry = 0;
@@ -110,7 +108,7 @@ export class Link {
     } else if (msg.t === "relay" && msg.epoch === this.epoch) {
       this.hear(msg.data);
     } else if (msg.t === "signal" && msg.epoch === this.epoch) {
-      await this.signal(msg.data);
+      this.rtc((pc) => this.signal(pc, msg.data));
     } else if (msg.t === "peer-left") {
       this.teardown();
       this.on.status(msg.gone ? "peer-gone" : "peer-left");
@@ -124,10 +122,19 @@ export class Link {
     this.on.status("connecting");
     this.connectTimer = setTimeout(() => this.on.status("blocked"), CONNECT_TIMEOUT);
     this.relay({ t: "beat" });
-    if (window.RTCPeerConnection) this.startDirect(ice).catch((e) => console.warn("webrtc", e));
+    if (window.RTCPeerConnection) this.startDirect(ice);
   }
 
-  async startDirect(ice) {
+  /** WebRTC の手順を届いた順に進める。処理中に pc が閉じると待ちが永久に終わらないので、
+      対戦データとは別の列にし、列は pc ごとに使い捨てる */
+  rtc(step) {
+    const pc = this.pc;
+    if (!pc) return;
+    this.steps = this.steps.then(() => (pc === this.pc ? step(pc) : null)).catch((e) => console.warn("webrtc", e));
+  }
+
+  startDirect(ice) {
+    this.steps = Promise.resolve();
     const pc = (this.pc = new RTCPeerConnection(ice));
     const dc = (this.dc = pc.createDataChannel("game", { negotiated: true, id: 0 }));
     pc.onicecandidate = ({ candidate }) => candidate && this.sendSignal({ candidate });
@@ -139,15 +146,13 @@ export class Link {
     dc.onmessage = ({ data }) => {
       try { this.hear(JSON.parse(data)); } catch (e) { console.warn("bad message", e); }
     };
-    if (this.slot === 0) {
+    if (this.slot === 0) this.rtc(async () => {
       await pc.setLocalDescription();
       this.sendSignal({ description: pc.localDescription });
-    }
+    });
   }
 
-  async signal({ description, candidate }) {
-    const pc = this.pc;
-    if (!pc) return;
+  async signal(pc, { description, candidate }) {
     if (description) {
       await pc.setRemoteDescription(description);
       if (description.type === "offer") {
