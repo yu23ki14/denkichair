@@ -59,6 +59,8 @@ label { display: block; margin-bottom: 6px; font-size: 14px; }
 
 /* 対戦 */
 #game { max-width: 480px; margin: 0 auto; padding: 4px 8px 16px; }
+/* 縦が短い端末やアプリ内ブラウザでは、下のバーに隠れないところまで送れるようにする */
+@media (max-height: 820px) { #game { padding-bottom: calc(180px + env(safe-area-inset-bottom)); } }
 header { display: flex; align-items: center; gap: 6px; }
 #conn { flex: 1; font-size: 14px; font-weight: 700; padding-left: 4px; }
 #board { width: 100%; border-collapse: collapse; table-layout: fixed; background: var(--ink); color: #fff; font-variant-numeric: tabular-nums; }
