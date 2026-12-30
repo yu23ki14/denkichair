@@ -383,7 +383,9 @@ $("act").onclick = async () => {
 
 // 知らない人同士なので自由入力にはせず、番号だけを差し替える定型文にする
 // 改行は大きく出すときのもので、ボタンでは詰める
-const LINES = [(n) => `${n}番は\n安全`, (n) => `${n}番に\n仕掛けた`, () => "本当に\nそこで\nいい？", () => "読めて\nるよ", () => "参り\nました", () => "脳汁！", () => "クソ！", () => "やる\nなぁ…"];
+const LINES = [(n) => `${n}番は\n安全`, (n) => `${n}番に\n仕掛けた`, () => "本当に\nそこで\nいい？", () => "読めて\nるよ", () => "参り\nました", () => "脳汁！", () => "クソ！", () => "やる\nなぁ…",
+  () => "ビビっ\nてる？", () => "安い\n番号に\n逃げる？", () => "あーあ…", () => "余裕\nっす", () => "裏の裏\n読んだ", () => "それで\n隠した\nつもり？",
+  () => "ファイ\nナル\nサン\nダー！"];
 const sayButton = (k, n) => {
   const b = document.createElement("button");
   b.textContent = LINES[k](n).replaceAll("\n", "");
@@ -393,7 +395,7 @@ const sayButton = (k, n) => {
 };
 const descending = Array.from({ length: CHAIRS }, (_, i) => CHAIRS - i);
 // 番号の要らない言葉を上に、番号つきは大きい順に1種類1行で並べる
-for (const buttons of [[2, 3, 5, 6, 7, 4].map((k) => sayButton(k, 0)), ...[0, 1].map((k) => descending.map((n) => sayButton(k, n)))]) {
+for (const buttons of [[2, 8, 9, 10, 11, 12, 13, 14, 3, 5, 6, 7, 4].map((k) => sayButton(k, 0)), ...[0, 1].map((k) => descending.map((n) => sayButton(k, n)))]) {
   const row = document.createElement("div");
   row.append(...buttons);
   $("say").append(row);
