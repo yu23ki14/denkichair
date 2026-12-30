@@ -120,10 +120,10 @@ body.setting .chair.win:not(.pick, .trap) { --face: #fff; }
 body.hot.seated .chair.pick { animation: beat .75s ease-in-out infinite; }
 body.hotter.seated .chair.pick { animation-duration: .5s; }
 @keyframes beat { 0%, 60%, 100% { scale: 1; } 25% { scale: 1.12; } }
-#fx { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
+#fx { position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 12; }
 #fx svg { position: absolute; width: 20px; height: 20px; margin: -10px; fill: var(--yellow); stroke: #15171a; stroke-width: 1.5; }
 #fx b { position: absolute; font: 400 44px/1 var(--display); color: var(--red); -webkit-text-stroke: 6px #fff; paint-order: stroke fill; }
-#crowd { position: fixed; inset: auto 0 0; height: 104px; z-index: 4; pointer-events: none; visibility: hidden; fill: #15171a; }
+#crowd { position: fixed; inset: auto 0 0; height: 104px; z-index: 11; pointer-events: none; visibility: hidden; fill: #15171a; }
 #crowd > div { position: absolute; left: 50%; bottom: -10px; display: flex; translate: -50%; }
 #crowd > .back { bottom: 26px; fill: #565b57; }
 #crowd span { margin: 0 -9px; }
@@ -132,6 +132,38 @@ body.hotter.seated .chair.pick { animation-duration: .5s; }
 #crowd.shock > .back { fill: #6d7274; }
 #crowd b { position: absolute; white-space: nowrap; font: 400 20px/1 var(--display); color: #15171a; -webkit-text-stroke: 5px #fff; paint-order: stroke fill; }
 #crowd.shock b { color: var(--yellow); -webkit-text-stroke-color: #15171a; }
+/* 揺さぶり。画面いっぱいに出すが、操作の邪魔はしない */
+#shout { position: fixed; inset: 0; z-index: 8; overflow: hidden; pointer-events: none; }
+#shout b {
+  position: absolute; left: 50%; top: 46%; white-space: pre; text-align: center;
+  font: 400 1em/1.08 var(--display); color: var(--red); -webkit-text-stroke: .16em #fff; paint-order: stroke fill;
+  filter: drop-shadow(0 .06em 0 #15171a);
+}
+#shout b.me { color: #15171a; }
+#shout small { display: block; font-size: max(.2em, 16px); -webkit-text-stroke-width: 6px; }
+
+/* 決着 */
+#finale {
+  position: fixed; inset: 0; z-index: 10; overflow: hidden; cursor: pointer; text-align: center;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vmin; padding-bottom: 90px;
+}
+#finale > * { position: relative; }
+#finale .title { display: flex; font: 400 min(calc(88vw / var(--n)), 46vh)/1 var(--display); }
+#finale .title span { display: block; -webkit-text-stroke: .1em #fff; paint-order: stroke fill; }
+#finale .score { font: 400 min(15vw, 84px)/1.1 var(--display); }
+#finale .reason { font-size: 20px; font-weight: 700; }
+#finale .rays { position: absolute; left: 50%; top: 50%; width: 200vmax; height: 200vmax; margin: -100vmax; }
+#finale.win, #finale.draw { background: var(--yellow); color: #15171a; }
+#finale.win .rays { background: repeating-conic-gradient(#ffcf00 0 10deg, #ff9d00 10deg 20deg); animation: turn 24s linear infinite; }
+#finale.win .title { color: var(--red); }
+#finale.lose { background: #15171a; color: #fff; }
+#finale.lose .rays { background: radial-gradient(circle, #5d1512 0, #15171a 32%); }
+#finale.lose .score { margin-top: 5vmin; }
+#finale.lose .title { color: #8d9391; }
+#finale.lose .title span { -webkit-text-stroke-color: #000; }
+@keyframes turn { to { rotate: 360deg; } }
+body.over #big { font-size: clamp(44px, 14vw, 64px); }
+
 #cutin {
   position: fixed; left: -5vw; right: -5vw; top: 40%; z-index: 6; padding: 18px 8vw 20px; pointer-events: none;
   display: flex; flex-direction: column; align-items: center; background: #15171a; color: #fff; visibility: hidden; rotate: -4deg;
@@ -154,13 +186,7 @@ body.hotter.seated .chair.pick { animation-duration: .5s; }
 #say > div { display: flex; gap: 6px; overflow-x: auto; margin: 0 -8px; padding: 0 8px 4px; scrollbar-width: thin; }
 #say button { flex: none; min-height: 44px; padding: 6px 10px; font-size: 14px; border: 2px solid var(--ink); border-radius: 4px; background: var(--plate); color: #15171a; }
 
-body:has(#crowd > *) :is(#say, #log) { opacity: .15; }
-#log { list-style: none; padding: 0; height: 64px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
-#log li { max-width: 82%; padding: 4px 10px; background: var(--plate); border-radius: 4px; font-size: 14px; overflow-wrap: anywhere; color: #15171a; }
-#log li:first-child { margin-top: auto; }
-#log li.me { align-self: flex-end; background: var(--ink); color: #fff; }
-#log li:not(.me) { align-self: flex-start; }
-body.shock #log li.me { background: #45494b; }
+body:has(#crowd > *) #say { opacity: .15; }
 
 dialog { margin: auto; max-width: min(440px, calc(100vw - 24px)); padding: 24px; border: 3px solid var(--ink); border-radius: 4px; background: #f4f5f0; color: #15171a; }
 dialog::backdrop { background: rgb(21 23 26 / .6); }
@@ -170,5 +196,5 @@ dialog li { margin-bottom: 6px; }
 dialog form { margin-top: 18px; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, body.shock .chair.pick, body.hot.seated .chair.pick { animation: none; transition: none; }
+  *, body.shock .chair.pick, body.hot.seated .chair.pick, #finale.win .rays { animation: none; transition: none; }
 }

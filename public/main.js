@@ -144,7 +144,6 @@ function enter(code) {
   save();
   clockKey = -1;
   sessionStorage.setItem("current", code);
-  $("log").replaceChildren();
   $("home-error").textContent = "";
   $("share").hidden = !withFriend();
   if (withFriend()) $("searching").textContent = code;
@@ -188,7 +187,7 @@ function forfeit() {
   forfeited = true;
   link.close();
   sessionStorage.removeItem("current");
-  sound.win();
+  finale();
   render();
 }
 
@@ -239,7 +238,7 @@ function append(ev) {
   save();
   pick = peerPick = null;
   if (ev.t === "sit") sound.sit();
-  if (ev.t === "again") { wants = [false, false]; shown = [0, 0]; reportStart(); }
+  if (ev.t === "again") { wants = [false, false]; shown = [0, 0]; fx.endFinale(); reportStart(); }
   if (ev.t === "reveal") {
     reportResult();
     const level = heat(before);
@@ -281,8 +280,7 @@ function land(before, level) {
 /** 局面が変わった瞬間だけ割り込みを出す */
 function announce(before) {
   if (state.phase === "over") {
-    if (state.winner === me) { sound.win(); fx.rain(); }
-    return;
+    return finale();
   }
   const who = (p) => (p === me ? "あなた" : "相手");
   const fresh = (f) => [me, 1 - me].find((p) => f(state, p) && !f(before, p));
@@ -337,7 +335,7 @@ async function receive(msg) {
     wants[1 - me] = true;
     maybeRematch();
   } else if (msg.t === "say" && LINES[msg.k] && Number.isInteger(msg.n) && msg.n >= 0 && msg.n <= CHAIRS) {
-    addChat(LINES[msg.k](msg.n), false);
+    shout(msg.k, msg.n, false);
   }
   render();
 }
@@ -388,12 +386,13 @@ $("act").onclick = async () => {
 };
 
 // 知らない人同士なので自由入力にはせず、番号だけを差し替える定型文にする
-const LINES = [(n) => `${n}番は安全`, (n) => `${n}番に仕掛けた`, () => "本当にそこでいい？", () => "読めてるよ", () => "参りました"];
+// 改行は大きく出すときのもので、ボタンでは詰める
+const LINES = [(n) => `${n}番は\n安全`, (n) => `${n}番に\n仕掛けた`, () => "本当に\nそこで\nいい？", () => "読めて\nるよ", () => "参り\nました"];
 const sayButton = (k, n) => {
   const b = document.createElement("button");
-  b.textContent = LINES[k](n);
+  b.textContent = LINES[k](n).replaceAll("\n", "");
   b.dataset.n = n;
-  b.onclick = () => link.send({ t: "say", k, n }) && addChat(LINES[k](n), true);
+  b.onclick = () => Date.now() - shoutAt >= 500 && link.send({ t: "say", k, n }) && shout(k, n, true);
   return b;
 };
 const descending = Array.from({ length: CHAIRS }, (_, i) => CHAIRS - i);
@@ -404,13 +403,23 @@ for (const buttons of [[2, 3, 4].map((k) => sayButton(k, 0)), ...[0, 1].map((k) 
   $("say").append(row);
 }
 
-function addChat(text, mine) {
-  const li = document.createElement("li");
-  li.textContent = text;
-  if (mine) li.className = "me";
-  $("log").append(li);
-  while ($("log").childElementCount > 50) $("log").firstChild.remove();
-  $("log").scrollTop = $("log").scrollHeight;
+/** 画面いっぱいに出す。連打や、改造した相手の連投で画面が埋まらないよう間隔を空ける */
+let shoutAt = 0;
+function shout(k, n, mine) {
+  if (Date.now() - shoutAt < 500) return;
+  shoutAt = Date.now();
+  fx.shout(LINES[k](n), mine);
+  sound.boom(0.5);
+}
+
+/** 決着の全画面演出 */
+function finale() {
+  const kind = forfeited || state.winner === me ? "win" : state.winner === "draw" ? "draw" : "lose";
+  const title = forfeited ? "不戦勝" : { win: "勝ち", lose: "負け", draw: "引き分け" }[kind];
+  const reason = forfeited ? "相手が退出した" : REASON_TEXT[state.reason];
+  fx.finale(kind, title, `${state.score[me]} - ${state.score[1 - me]}`, reason, () => sound.boom(1));
+  if (kind === "win") { sound.win(); sound.cheer(2); }
+  else if (kind === "lose") sound.lose();
 }
 
 setInterval(() => {
@@ -538,6 +547,7 @@ function render() {
   const setting = result ? result.sitter !== me : s.phase !== "over" && setter(s) === me;
   document.body.classList.toggle("setting", setting && !result?.shock);
   document.body.classList.toggle("shock", !!result?.shock);
+  document.body.classList.toggle("over", (state.phase === "over" && !held && !result) || forfeited);
   document.body.classList.toggle("hot", level > 0);
   document.body.classList.toggle("hotter", level === 2);
   document.body.classList.toggle("seated", s.phase === "reveal");

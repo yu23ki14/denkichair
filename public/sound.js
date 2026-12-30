@@ -40,7 +40,31 @@ export const tick = (progress) => tone("square", 420 + progress * 700, 0, 0.05, 
 export const heart = () => { tone("sine", 62, 0, 0.16, 0.6); tone("sine", 52, 0.17, 0.2, 0.5); };
 export const alarm = () => [0, 0.22, 0.44].forEach((t) => tone("square", 740, t, 0.14, 0.14));
 export const jackpot = () => [523, 659, 784, 1047, 1319].forEach((f, i) => tone("triangle", f, i * 0.07, 0.4, 0.26));
-export const win = () => [523, 523, 523, 698, 880, 1047].forEach((f, i) => tone("triangle", f, [0, 0.13, 0.26, 0.4, 0.58, 0.76][i], 0.5, 0.28));
+export const win = () => {
+  // 1つずつ落ちる文字のあとに、和音で鳴らす
+  [[0, 392], [0.14, 392], [0.28, 392], [0.42, 523], [0.8, 466], [0.98, 523], [1.16, 659]].forEach(([t, f], i) => {
+    const long = i === 6 ? 1.6 : 0.32;
+    for (const [ratio, v] of [[1, 0.2], [1.26, 0.11], [1.5, 0.11], [2, 0.08]]) tone("sawtooth", f * ratio, 0.75 + t, long, v * 1.2);
+  });
+};
+export const lose = () => [[0, 311], [0.45, 294], [0.9, 277], [1.35, 185]].forEach(([t, f], i) => {
+  tone("sawtooth", f, 0.8 + t, i === 3 ? 1.8 : 0.5, 0.16);
+  tone("triangle", f / 2, 0.8 + t, i === 3 ? 1.8 : 0.5, 0.3);
+});
+
+/** 文字が叩きつけられる音 */
+export function boom(volume) {
+  if (muted || ctx?.state !== "running") return;
+  const osc = ctx.createOscillator(), gain = ctx.createGain(), t = ctx.currentTime;
+  osc.frequency.setValueAtTime(170, t);
+  osc.frequency.exponentialRampToValueAtTime(38, t + 0.3);
+  gain.gain.setValueAtTime(0.7 * volume, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(t);
+  osc.stop(t + 0.4);
+  navigator.vibrate?.(40);
+}
 
 /* ---------- 観客。すべてその場で合成する ---------- */
 
